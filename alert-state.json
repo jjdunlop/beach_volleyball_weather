@@ -1,20 +1,12 @@
 {
   "buckets": {
-    "2026-12-12 Sat midday": {
-      "epic": false,
-      "med": 5.8
-    },
-    "2026-12-12 Sat arvo": {
-      "epic": false,
-      "med": 4.5
-    },
     "2026-12-13 Sun midday": {
       "epic": false,
-      "med": 7.5
+      "med": 6.6
     },
     "2026-12-13 Sun arvo": {
       "epic": false,
-      "med": 6.3
+      "med": 7
     }
   },
   "lastSummary": "2026-12-04",
