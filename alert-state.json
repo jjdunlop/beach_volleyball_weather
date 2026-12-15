@@ -6,11 +6,19 @@
     },
     "2026-12-19 Sat midday": {
       "epic": false,
-      "med": 2
+      "med": 1.7
     },
     "2026-12-19 Sat arvo": {
       "epic": false,
-      "med": 0.2
+      "med": 0.1
+    },
+    "2026-12-20 Sun midday": {
+      "epic": false,
+      "med": 5.5
+    },
+    "2026-12-20 Sun arvo": {
+      "epic": false,
+      "med": 1.9
     }
   },
   "lastSummary": "2026-12-04",
