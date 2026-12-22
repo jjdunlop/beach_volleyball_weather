@@ -5,7 +5,8 @@
 const SHARE = {
   W: 1080, H: 1350,
   ink: "#0A2E31", deep: "#06201F", teal: "#00B0B9", aqua: "#4ECDD4", mist: "#C0CACE", slate: "#93A1A7", white: "#FFFFFF",
-  tier: { epic: "#4ECDD4", go: "#6BD49A", decent: "#C9D46B", meh: "#E8B04A", skip: "#E5735E" },
+  tier: { epic: "#4ECDD4", go: "#6BD49A", decent: "#C9D46B", meh: "#E8B04A", skip: "#E5735E" },   // accents, by tier
+  bg:   { epic: "#0A2E31", go: "#0C2E22", decent: "#252B0E", meh: "#33240C", skip: "#36150F" },   // backgrounds, by tier
   // Drop Blumen's white mark here (square PNG with transparency) and it's used in the footer.
   markSrc: "assets/blumen-mark.png",
   fontsCss: "https://fonts.googleapis.com/css2?family=Poppins:wght@600;700&family=IBM+Plex+Sans:wght@400;600&family=Space+Mono:wght@400;700&display=swap",
@@ -24,6 +25,8 @@ let shareMark = null;
 function loadShareMark() {
   return shareMark ??= new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = SHARE.markSrc; });
 }
+
+const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 
 // ---------- Topographic contours (seeded value noise + marching squares) ----------
 function contourField(seed, cols, rows) {
@@ -44,7 +47,7 @@ function contourField(seed, cols, rows) {
   }
   return f;
 }
-function drawContours(ctx, W, H, seed) {
+function drawContours(ctx, W, H, seed, col) {
   const cell = 9, cols = Math.ceil(W / cell), rows = Math.ceil(H / cell), f = contourField(seed, cols, rows), at = (i, j) => f[j * (cols + 1) + i];
   let lo = Infinity, hi = -Infinity; for (const v of f) { if (v < lo) lo = v; if (v > hi) hi = v; }
   const levels = 34;
@@ -65,7 +68,7 @@ function drawContours(ctx, W, H, seed) {
         case 5: seg(Lf, T); seg(R, B); break; case 10: seg(T, R); seg(B, Lf); break;
       }
     }
-    ctx.strokeStyle = major ? "rgba(78,205,212,0.26)" : "rgba(78,205,212,0.11)";
+    ctx.strokeStyle = hexA(col, major ? 0.26 : 0.11);
     ctx.lineWidth = major ? 2 : 1.2;
     ctx.stroke();
   }
@@ -102,15 +105,15 @@ async function drawShareCard(s) {
   const P = 72;   // margin
 
   // Background: teal with contours, darker towards the bottom for legibility
-  ctx.fillStyle = SHARE.ink; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = SHARE.bg[tier.key] || SHARE.ink; ctx.fillRect(0, 0, W, H);
   const seed = [...(s.day + s.name)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-  drawContours(ctx, W, H, seed);
-  const g = ctx.createLinearGradient(0, H * 0.45, 0, H); g.addColorStop(0, "rgba(6,32,31,0)"); g.addColorStop(1, "rgba(6,32,31,0.85)");
+  drawContours(ctx, W, H, seed, tcol);
+  const g = ctx.createLinearGradient(0, H * 0.45, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.5)");
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   // Eyebrow and date
   ctx.textBaseline = "alphabetic";
-  ctx.font = "400 26px 'Space Mono', monospace"; ctx.fillStyle = SHARE.aqua;
+  ctx.font = "400 26px 'Space Mono', monospace"; ctx.fillStyle = tcol;
   spaced(ctx, "// SOUTH MELBOURNE BEACH", P, P + 26, 2.5);
   const dayLabel = fmtDay(s.day).replace(",", "").toUpperCase();
   spaced(ctx, dayLabel, W - P, P + 26, 2.5, "right");
@@ -132,18 +135,15 @@ async function drawShareCard(s) {
   // Seal
   const cx = W - P - 158, cy = ry - 118, R = 152;
   ctx.save();
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fillStyle = "rgba(6,32,31,0.55)"; ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fillStyle = "rgba(0,0,0,0.28)"; ctx.fill();
   ctx.lineWidth = 5; ctx.strokeStyle = tcol; ctx.stroke();
   ctx.beginPath(); ctx.arc(cx, cy, R - 46, 0, 2 * Math.PI); ctx.lineWidth = 2; ctx.stroke();
   ctx.fillStyle = tcol; ctx.font = "700 21px 'Space Mono', monospace";
-  ringText(ctx, epic ? "CERTIFIED · BEACH VOLLEY · " : "SOUTH MELBOURNE · BEACH VOLLEY · ", cx, cy, R - 30, -Math.PI / 2);
+  ringText(ctx, "BLUMEN CERTIFIED · ", cx, cy, R - 30, -Math.PI / 2);
   ctx.textAlign = "center"; ctx.fillStyle = SHARE.white;
-  if (epic) {
-    ctx.font = "700 20px 'Space Mono', monospace"; ctx.fillStyle = tcol; spaced(ctx, "CERTIFIED", cx, cy - 22, 3, "center");
-    ctx.font = "700 62px Poppins, sans-serif"; ctx.fillStyle = SHARE.white; ctx.fillText("EPIC", cx, cy + 40);
-  } else {
-    ctx.font = `700 ${tier.label.length > 5 ? 46 : 56}px Poppins, sans-serif`; ctx.fillText(tier.label.toUpperCase(), cx, cy + 18);
-  }
+  if (mark) ctx.drawImage(mark, cx - 30, cy - 78, 60, 60);
+  ctx.font = `700 ${tier.label.length > 5 ? 44 : 56}px Poppins, sans-serif`;
+  ctx.fillText(tier.label.toUpperCase(), cx, cy + (mark ? 40 : 20));
   ctx.restore();
 
   // Stats grid (3 × 2)
@@ -159,7 +159,7 @@ async function drawShareCard(s) {
   ctx.textAlign = "left";
   stats.forEach(([k, v], i) => {
     const x = gx + (i % 3) * cw, y = gy + Math.floor(i / 3) * rh;
-    ctx.fillStyle = "rgba(78,205,212,0.35)"; ctx.fillRect(x, y, 3, 96);
+    ctx.fillStyle = hexA(tcol, 0.4); ctx.fillRect(x, y, 3, 96);
     ctx.fillStyle = SHARE.slate; ctx.font = "400 22px 'Space Mono', monospace"; spaced(ctx, k, x + 22, y + 28, 2);
     ctx.fillStyle = SHARE.white; let size = 44; ctx.font = `600 ${size}px Poppins, sans-serif`;
     while (ctx.measureText(v).width > cw - 40 && size > 26) { size -= 2; ctx.font = `600 ${size}px Poppins, sans-serif`; }
@@ -168,12 +168,16 @@ async function drawShareCard(s) {
 
   // Day curve (forecast only)
   if (s.spark?.length > 2) {
-    const x0 = P, x1 = W - P, y0 = 1066, y1 = 1134, h0 = s.spark[0].h, h1 = s.spark[s.spark.length - 1].h + 1;
+    const x0 = P, x1 = W - P, y0 = 1046, y1 = 1134, h0 = s.spark[0].h, h1 = s.spark[s.spark.length - 1].h + 1;
     const X = h => x0 + (h - h0) / (h1 - h0) * (x1 - x0), Y = r => y1 - r / 10 * (y1 - y0);
     const win = s.spark.filter(p => p.inWin);
-    if (win.length) { ctx.fillStyle = "rgba(0,176,185,0.18)"; ctx.fillRect(X(win[0].h), y0 - 8, X(win[win.length - 1].h + 1) - X(win[0].h), y1 - y0 + 16); }
+    if (win.length) { ctx.fillStyle = hexA(tcol, 0.16); ctx.fillRect(X(win[0].h), y0 - 8, X(win[win.length - 1].h + 1) - X(win[0].h), y1 - y0 + 16); }
     ctx.beginPath(); s.spark.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](X(p.h + 0.5), Y(p.r)));
-    ctx.strokeStyle = SHARE.aqua; ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.stroke();
+    // Line colour follows the rating, tier by tier, like the chart on the page
+    const lg = ctx.createLinearGradient(0, Y(10), 0, Y(0));
+    for (const [r, k] of [[10, "epic"], [8.5, "epic"], [8.5, "go"], [7, "go"], [7, "decent"], [5, "decent"], [5, "meh"], [3, "meh"], [3, "skip"], [0, "skip"]])
+      lg.addColorStop((10 - r) / 10, SHARE.tier[k]);
+    ctx.strokeStyle = lg; ctx.lineWidth = 5; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
     ctx.fillStyle = SHARE.slate; ctx.font = "400 20px 'Space Mono', monospace";
     for (const p of s.spark) if (p.h % 3 === 0) { ctx.textAlign = "center"; ctx.fillText(hr(p.h), X(p.h + 0.5), y1 + 32); }
     ctx.textAlign = "left";
