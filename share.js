@@ -51,14 +51,15 @@ function drawMap(ctx, col) {
   ctx.lineTo(BIG, line[line.length - 1][1]); ctx.lineTo(BIG, -BIG); ctx.lineTo(-BIG, -BIG); ctx.lineTo(-BIG, line[0][1]); ctx.closePath();
   ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fill();
   ctx.beginPath(); line.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](x, y));
-  ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 2.5; ctx.lineJoin = "round"; ctx.stroke();
-  for (const g of COAST.piers) { ctx.beginPath(); g.map(P).forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](x, y)); ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 2; ctx.stroke(); }
+  const ink = "rgba(255,255,255,0.3)";   // the map stays neutral: the tier colour is for the wind and the rating
+  ctx.strokeStyle = ink; ctx.lineWidth = 2.5; ctx.lineJoin = "round"; ctx.stroke();
+  for (const g of COAST.piers) { ctx.beginPath(); g.map(P).forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](x, y)); ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.stroke(); }
   // courts: on the sand at the nearest point of the shoreline
   let best = null, bd = Infinity; for (const [x, y] of line) { const d = (x - 640) ** 2 + (y - 330) ** 2; if (d < bd) { bd = d; best = [x, y]; } }
   const [bx, by] = best ? [best[0] + (640 - best[0]) * 0.25, best[1] + (330 - best[1]) * 0.25] : [640, 330];
-  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(bx, by, 6, 0, 2 * Math.PI); ctx.fill();
-  ctx.strokeStyle = hexA(col, 0.8); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, by, 14, 0, 2 * Math.PI); ctx.stroke();
-  ctx.fillStyle = hexA(col, 0.9); ctx.font = "700 17px 'Space Mono', monospace"; spaced(ctx, "COURTS", bx + 24, by + 6, 2);
+  ctx.fillStyle = SHARE.white; ctx.beginPath(); ctx.arc(bx, by, 6, 0, 2 * Math.PI); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, by, 14, 0, 2 * Math.PI); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.font = "700 17px 'Space Mono', monospace"; spaced(ctx, "COURTS", bx - 24, by + 6, 2, "right");
   ctx.restore();
 }
 
@@ -94,12 +95,16 @@ function drawBackdrop(ctx, m, bg, col) {
   }
   if (col) drawMap(ctx, col);
 }
-function drawShade(ctx) {   // legibility: darker towards the bottom and the left where the text sits
+// The weather and map live in the top half; below the rating they fade into the background so the stats sit on a
+// calm panel.
+function drawShade(ctx, bg) {
   const { W, H } = SHARE;
-  const g = ctx.createLinearGradient(0, H * 0.5, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.5)");
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const gl = ctx.createLinearGradient(0, 0, W * 0.7, 0); gl.addColorStop(0, "rgba(0,0,0,0.18)"); gl.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = gl; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createLinearGradient(0, 640, 0, 880);
+  g.addColorStop(0, hexA(bg, 0)); g.addColorStop(1, hexA(bg, 0.86));
+  ctx.fillStyle = g; ctx.fillRect(0, 640, W, 240);
+  ctx.fillStyle = hexA(bg, 0.86); ctx.fillRect(0, 880, W, H - 880);
+  const d = ctx.createLinearGradient(0, H * 0.6, 0, H); d.addColorStop(0, "rgba(0,0,0,0)"); d.addColorStop(1, "rgba(0,0,0,0.35)");
+  ctx.fillStyle = d; ctx.fillRect(0, 0, W, H);
 }
 
 // Still image: evenly spaced streamlines through the field, gust streaks, rain.
@@ -179,14 +184,27 @@ function spaced(ctx, text, x, y, gap, align = "left") {
   for (const ch of text) { ctx.fillText(ch, cx, y); cx += ctx.measureText(ch).width + gap; }
   ctx.textAlign = prev; return w;
 }
-function ringText(ctx, phrase, cx, cy, r, start) {   // repeated evenly around the circle so it closes up neatly
-  const per = ctx.measureText(phrase).width + phrase.length * 3, reps = Math.max(1, Math.floor(2 * Math.PI * r / per));
+function ringText(ctx, phrase, cx, cy, r, start, reps) {   // evenly around the circle so it closes up neatly
+  const per = ctx.measureText(phrase).width + phrase.length * 3;
+  reps ??= Math.max(1, Math.floor(2 * Math.PI * r / per));
   const chars = [...phrase.repeat(reps)], step = 2 * Math.PI / chars.length;
   chars.forEach((ch, i) => {
     const a = start + i * step;
     ctx.save(); ctx.translate(cx + r * Math.cos(a), cy + r * Math.sin(a)); ctx.rotate(a + Math.PI / 2);
     ctx.fillText(ch, -ctx.measureText(ch).width / 2, 0); ctx.restore();
   });
+}
+function arcText(ctx, text, cx, cy, r, bottom, gap = 4) {   // centred on the top or bottom of a circle, reading upright
+  const chars = [...text], w = chars.map(ch => ctx.measureText(ch).width), total = w.reduce((a, b) => a + b + gap, -gap);
+  let a = (bottom ? Math.PI / 2 : -Math.PI / 2) + (bottom ? 1 : -1) * total / 2 / r;
+  const prev = ctx.textBaseline; ctx.textBaseline = "middle";
+  chars.forEach((ch, i) => {
+    const am = a + (bottom ? -1 : 1) * w[i] / 2 / r;
+    ctx.save(); ctx.translate(cx + r * Math.cos(am), cy + r * Math.sin(am)); ctx.rotate(am + (bottom ? -Math.PI / 2 : Math.PI / 2));
+    ctx.fillText(ch, -w[i] / 2, 0); ctx.restore();
+    a += (bottom ? -1 : 1) * (w[i] + gap) / r;
+  });
+  ctx.textBaseline = prev;
 }
 function windArrow(ctx, x, y, fromDeg, col) {   // points where the wind blows to
   ctx.save(); ctx.translate(x, y); ctx.rotate(((fromDeg + 180) % 360) * Math.PI / 180);
@@ -201,69 +219,94 @@ function drawForeground(ctx, s, tier, tcol, mark) {
   const { W, H } = SHARE, P = 72;
   ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 14;   // lifts the text off busy backgrounds
   ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
-  ctx.font = "400 26px 'Space Mono', monospace"; ctx.fillStyle = tcol;
-  spaced(ctx, "// SOUTH MELBOURNE BEACH", P, P + 26, 2.5);
-  spaced(ctx, fmtDay(s.day).replace(",", "").toUpperCase(), W - P, P + 26, 2.5, "right");
 
+  // Header: neutral eyebrow (forecast or as it played), title, time
+  ctx.font = "400 26px 'Space Mono', monospace"; ctx.fillStyle = SHARE.mist;
+  spaced(ctx, `// ${s.kind === "day" ? "AS IT PLAYED" : "FORECAST"} · SOUTH MELBOURNE BEACH`, P, P + 26, 2.5);
+  spaced(ctx, fmtDay(s.day).replace(",", "").toUpperCase(), W - P, P + 26, 2.5, "right");
   ctx.fillStyle = SHARE.white; ctx.font = "700 76px Poppins, sans-serif";
   ctx.fillText(s.title, P - 3, P + 150);
   ctx.fillStyle = SHARE.mist; ctx.font = "400 36px 'IBM Plex Sans', sans-serif";
-  ctx.fillText(`${s.when}  ·  ${s.kind === "day" ? "as it played out" : "forecast"}`, P, P + 206);
+  ctx.fillText(s.when, P, P + 206);
 
+  // Storm warning, only when there is one
+  if (s.storm >= 0.05) {
+    const red = SHARE.tier.skip, txt = `STORM RISK ${Math.round(s.storm * 100)}%`, y = P + 238;
+    ctx.font = "700 22px 'Space Mono', monospace";
+    const tw = [...txt].reduce((a2, ch) => a2 + ctx.measureText(ch).width + 2, -2), wpx = tw + 66;
+    ctx.save(); ctx.shadowBlur = 0;
+    ctx.fillStyle = hexA(red, 0.2); ctx.strokeStyle = hexA(red, 0.7); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(P, y, wpx, 44, 22); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = red; ctx.beginPath();   // bolt
+    ctx.moveTo(P + 26, y + 8); ctx.lineTo(P + 16, y + 25); ctx.lineTo(P + 24, y + 25); ctx.lineTo(P + 20, y + 37); ctx.lineTo(P + 33, y + 19); ctx.lineTo(P + 25, y + 19); ctx.closePath(); ctx.fill();
+    spaced(ctx, txt, P + 44, y + 30, 2);
+    ctx.restore();
+  }
+
+  // Rating
   const ry = 690;
   ctx.fillStyle = SHARE.white; ctx.font = "700 320px Poppins, sans-serif";
   const num = s.rating.toFixed(1); ctx.fillText(num, P - 12, ry);
   const nw = ctx.measureText(num).width;
   ctx.fillStyle = SHARE.slate; ctx.font = "600 56px Poppins, sans-serif"; ctx.fillText("/10", P + nw - 2, ry);
 
+  // Seal: BLUMEN • CERTIFIED • once round, tier in the middle
   const cx = W - P - 158, cy = ry - 118, R = 152;
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fill();
   ctx.lineWidth = 5; ctx.strokeStyle = tcol; ctx.stroke();
-  ctx.beginPath(); ctx.arc(cx, cy, R - 46, 0, 2 * Math.PI); ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = tcol; ctx.font = "700 21px 'Space Mono', monospace";
-  ringText(ctx, "BLUMEN CERTIFIED · ", cx, cy, R - 30, -Math.PI / 2);
+  ctx.beginPath(); ctx.arc(cx, cy, R - 48, 0, 2 * Math.PI); ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = tcol; ctx.font = "700 25px 'Space Mono', monospace";
+  arcText(ctx, "BLUMEN", cx, cy, R - 25, false, 9); arcText(ctx, "CERTIFIED", cx, cy, R - 25, true, 6);
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.arc(cx + sx * (R - 25), cy, 4, 0, 2 * Math.PI); ctx.fill(); }
   ctx.textAlign = "center"; ctx.fillStyle = SHARE.white;
-  ctx.font = `700 ${tier.label.length > 5 ? 46 : 60}px Poppins, sans-serif`;
-  ctx.fillText(tier.label.toUpperCase(), cx, cy + 20);
+  const L = tier.label.length; ctx.font = `700 ${L <= 4 ? 72 : L === 5 ? 62 : 52}px Poppins, sans-serif`;
+  ctx.fillText(tier.label.toUpperCase(), cx, cy + (L <= 4 ? 25 : L === 5 ? 22 : 18));
   ctx.restore();
 
+  // Four stats (2 × 2)
   const stats = [
     ["WIND", `${Math.round(s.wind)} km/h ${compass(s.dir)}`, "arrow"],
     ["GUSTS", s.gust != null ? `${Math.round(s.gust)} km/h` : "–"],
     ["FEELS LIKE", `${Math.round(s.feels)}°C`],
     s.kind === "day" ? ["RAIN", `${(s.rainMm ?? 0).toFixed(1)} mm`] : ["RAIN", `${Math.round((s.rainPct ?? 0) * 100)}% chance`],
-    ["UV", s.uv != null ? `${Math.round(s.uv)} ${uvLabel(s.uv)}` : "–"],
-    s.storm >= 0.05 ? ["STORM RISK", `${Math.round(s.storm * 100)}%`] : ["CONFIDENCE", s.confidence || "–"],
   ];
-  const gx = P, gy = 790, cw = (W - 2 * P) / 3, rh = 132;
+  const gx = P, gy = 778, cw = (W - 2 * P) / 2, rh = 128;
   ctx.textAlign = "left";
   stats.forEach(([k, v, extra], i) => {
-    const x = gx + (i % 3) * cw, y = gy + Math.floor(i / 3) * rh;
-    ctx.fillStyle = hexA(tcol, 0.45); ctx.fillRect(x, y, 3, 96);
+    const x = gx + (i % 2) * cw, y = gy + Math.floor(i / 2) * rh;
+    ctx.fillStyle = "rgba(255,255,255,0.22)"; ctx.fillRect(x, y, 3, 100);
     ctx.fillStyle = SHARE.slate; ctx.font = "400 22px 'Space Mono', monospace";
-    const lw = spaced(ctx, k, x + 22, y + 28, 2);
-    if (extra === "arrow" && s.dir != null) windArrow(ctx, x + 22 + lw + 22, y + 20, s.dir, tcol);
-    ctx.fillStyle = SHARE.white; let size = 44; ctx.font = `600 ${size}px Poppins, sans-serif`;
-    while (ctx.measureText(v).width > cw - 40 && size > 26) { size -= 2; ctx.font = `600 ${size}px Poppins, sans-serif`; }
-    ctx.fillText(v, x + 22, y + 84);
+    const lw = spaced(ctx, k, x + 24, y + 28, 2);
+    if (extra === "arrow" && s.dir != null) windArrow(ctx, x + 24 + lw + 24, y + 20, s.dir, tcol);
+    ctx.fillStyle = SHARE.white; let size = 54; ctx.font = `600 ${size}px Poppins, sans-serif`;
+    while (ctx.measureText(v).width > cw - 48 && size > 30) { size -= 2; ctx.font = `600 ${size}px Poppins, sans-serif`; }
+    ctx.fillText(v, x + 24, y + 90);
   });
 
-  if (s.spark?.length > 2) {   // day curve, coloured by rating like the page's chart
-    const x0 = P, x1 = W - P, y0 = 1046, y1 = 1134, h0 = s.spark[0].h, h1 = s.spark[s.spark.length - 1].h + 1;
+  // Day curve, coloured by rating: the whole day thin, the session thick
+  if (s.spark?.length > 2) {
+    const x0 = P + 10, x1 = W - P - 10, y0 = 1034, y1 = 1130, sp = s.spark, h0 = sp[0].h, h1 = sp[sp.length - 1].h + 1;
     const X = h => x0 + (h - h0) / (h1 - h0) * (x1 - x0), Y = r => y1 - r / 10 * (y1 - y0);
-    const win = s.spark.filter(p => p.inWin);
-    if (win.length) { ctx.fillStyle = hexA(tcol, 0.16); ctx.fillRect(X(win[0].h), y0 - 8, X(win[win.length - 1].h + 1) - X(win[0].h), y1 - y0 + 16); }
-    ctx.beginPath(); s.spark.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](X(p.h + 0.5), Y(p.r)));
     const lg = ctx.createLinearGradient(0, Y(10), 0, Y(0));
     for (const [r, k] of [[10, "epic"], [8.5, "epic"], [8.5, "go"], [7, "go"], [7, "decent"], [5, "decent"], [5, "meh"], [3, "meh"], [3, "skip"], [0, "skip"]])
       lg.addColorStop((10 - r) / 10, SHARE.tier[k]);
-    ctx.strokeStyle = lg; ctx.lineWidth = 5; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
-    ctx.fillStyle = SHARE.slate; ctx.font = "400 20px 'Space Mono', monospace"; ctx.textAlign = "center";
-    for (const p of s.spark) if (p.h % 3 === 0) ctx.fillText(hr(p.h), X(p.h + 0.5), y1 + 32);
-    ctx.textAlign = "left";
+    const pts = sp.map(p => [p.h + 0.5, p.r]), at = h => {   // rating at any time, interpolated between hour centres
+      if (h <= pts[0][0]) return pts[0][1]; for (let i = 1; i < pts.length; i++) if (h <= pts[i][0]) { const [a1, b1] = pts[i - 1], [a2, b2] = pts[i]; return b1 + (b2 - b1) * (h - a1) / (a2 - a1); }
+      return pts[pts.length - 1][1]; };
+    ctx.save(); ctx.shadowBlur = 0; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.strokeStyle = lg;
+    ctx.globalAlpha = 0.75; ctx.lineWidth = 3.5; ctx.beginPath(); pts.forEach(([h, r], i) => ctx[i ? "lineTo" : "moveTo"](X(h), Y(r))); ctx.stroke();
+    const win = sp.filter(p => p.inWin);
+    if (win.length) {
+      const ws = win[0].h, we = win[win.length - 1].h + 1, seg = [[ws, at(ws)], ...pts.filter(([h]) => h > ws && h < we), [we, at(we)]];
+      ctx.globalAlpha = 1; ctx.lineWidth = 9; ctx.beginPath(); seg.forEach(([h, r], i) => ctx[i ? "lineTo" : "moveTo"](X(h), Y(r))); ctx.stroke();
+      ctx.fillStyle = SHARE.mist; ctx.font = "400 21px 'Space Mono', monospace"; ctx.textAlign = "center";
+      ctx.fillText(hr(ws), X(ws), y1 + 36); ctx.fillText(hr(we), X(we), y1 + 36);
+    }
+    ctx.restore(); ctx.textAlign = "left";
   }
 
+  // Footer
   const fy = H - P;
   ctx.fillStyle = "rgba(192,202,206,0.25)"; ctx.fillRect(P, fy - 86, W - 2 * P, 2);
   let fx = P;
@@ -272,7 +315,7 @@ function drawForeground(ctx, s, tier, tcol, mark) {
   ctx.fillStyle = SHARE.slate; ctx.font = "400 20px 'Space Mono', monospace";
   spaced(ctx, "BLUMEN.COM.AU", W - P, fy - 34, 2, "right");
   ctx.font = "400 17px 'Space Mono', monospace";
-  spaced(ctx, (s.kind === "day" ? "ECMWF SAME-DAY RUN" : "ECMWF ENSEMBLE") + " · OPEN-METEO · MAP: OPENSTREETMAP", W - P, fy - 8, 1.2, "right");
+  spaced(ctx, "DATA: ECMWF VIA OPEN-METEO · MAP © OPENSTREETMAP", W - P, fy - 8, 1.2, "right");
 }
 
 async function prepareCard(s) {
@@ -287,7 +330,7 @@ async function prepareCard(s) {
 
 async function drawShareCard(s) {
   const c = await prepareCard(s), m = c.model(), cv = makeCanvas(), ctx = cv.getContext("2d");
-  drawBackdrop(ctx, m, c.bg, c.tcol); drawStreamlines(ctx, m, c.tcol); drawShade(ctx); ctx.drawImage(c.fg, 0, 0);
+  drawBackdrop(ctx, m, c.bg, c.tcol); drawStreamlines(ctx, m, c.tcol); drawShade(ctx, c.bg); ctx.drawImage(c.fg, 0, 0);
   return new Promise(ok => cv.toBlob(b => ok(b), "image/png"));
 }
 
@@ -357,7 +400,7 @@ async function recordShareVideo(s, onProgress) {
       if (++p.age > life || nx < -10 || ny < -10 || nx > W + 10 || ny > H + 10) spawn(p), p.age = 0;
     }
     tctx.stroke();
-    ctx.drawImage(base, 0, 0); ctx.drawImage(trail, 0, 0); drawRain(ctx, m, f / FPS, drops); drawShade(ctx); ctx.drawImage(c.fg, 0, 0);
+    ctx.drawImage(base, 0, 0); ctx.drawImage(trail, 0, 0); drawRain(ctx, m, f / FPS, drops); drawShade(ctx, c.bg); ctx.drawImage(c.fg, 0, 0);
   };
   for (let f = 0; f < 40; f++) frame(f);   // warm up so the first frame already has trails
 
