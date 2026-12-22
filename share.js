@@ -262,13 +262,51 @@ async function drawShareCard(s) {
 }
 
 // ---------- Video: wind particles drifting through the same field ----------
-function videoType() {
+// Preferred: WebCodecs encodes every frame at exactly 30 fps, H.264 High profile at 10 Mbps, written as a standard
+// (fast-start) MP4 by mp4-muxer: smooth and clean for Instagram, Messenger, WhatsApp, iMessage. Fallback: MediaRecorder,
+// which records in real time and can drop frames on slower devices.
+const H264 = ["avc1.640028", "avc1.4d0028", "avc1.42e028"];   // High, Main, Baseline at level 4.0 (fits 1080×1350)
+let muxerReady = null;
+const loadMuxer = () => muxerReady ??= new Promise((ok, fail) => {
+  if (window.Mp4Muxer) return ok();
+  const js = document.createElement("script"); js.src = "assets/vendor/mp4-muxer-5.2.2.js"; js.onload = ok; js.onerror = fail; document.head.append(js);
+});
+async function h264Config() {
+  if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") return null;
+  for (const codec of H264) {
+    const cfg = { codec, width: SHARE.W, height: SHARE.H, bitrate: 10e6, framerate: SHARE.FPS, avc: { format: "avc" } };
+    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch {}
+  }
+  return null;
+}
+function recorderType() {
   if (typeof MediaRecorder === "undefined" || !HTMLCanvasElement.prototype.captureStream) return null;
   for (const t of ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"]) if (MediaRecorder.isTypeSupported(t)) return t;
   return null;
 }
+const videoType = () => (typeof VideoEncoder !== "undefined" ? "webcodecs" : recorderType());
+async function encodeFrames(cv, frame, total, cfg, onProgress) {
+  await loadMuxer();
+  const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), fastStart: "in-memory",
+    video: { codec: "avc", width: SHARE.W, height: SHARE.H, frameRate: SHARE.FPS } });
+  let failed = null;
+  const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => { failed = e; } });
+  enc.configure(cfg);
+  const dt = 1e6 / SHARE.FPS;
+  for (let f = 0; f < total; f++) {
+    if (failed) throw failed;
+    frame(f);
+    const vf = new VideoFrame(cv, { timestamp: Math.round(f * dt), duration: Math.round(dt) });
+    enc.encode(vf, { keyFrame: f % (SHARE.FPS * 2) === 0 }); vf.close();
+    if (enc.encodeQueueSize > 6 || f % 5 === 0) { onProgress?.((f + 1) / total); await new Promise(r => setTimeout(r, 0)); }
+  }
+  await enc.flush(); enc.close(); if (failed) throw failed;
+  muxer.finalize();
+  return new Blob([muxer.target.buffer], { type: "video/mp4" });
+}
 async function recordShareVideo(s, onProgress) {
-  const type = videoType(); if (!type) throw new Error("Video recording isn't supported in this browser.");
+  const cfg = await h264Config(), type = cfg ? null : recorderType();
+  if (!cfg && !type) throw new Error("Video isn't supported in this browser.");
   const c = await prepareCard(s), m = c.model(), { W, H, FPS, VIDEO_SECONDS } = SHARE;
   const cv = makeCanvas(), ctx = cv.getContext("2d");
   const base = makeCanvas(), bctx = base.getContext("2d"); drawBackdrop(bctx, m, c.bg);
@@ -293,7 +331,12 @@ async function recordShareVideo(s, onProgress) {
   };
   for (let f = 0; f < 40; f++) frame(f);   // warm up so the first frame already has trails
 
-  const stream = cv.captureStream(FPS), rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8e6 }), chunks = [];
+  if (cfg) {
+    try { return await encodeFrames(cv, f => frame(f + 40), FPS * VIDEO_SECONDS, cfg, onProgress); }
+    catch (e) { console.warn("WebCodecs failed, falling back to MediaRecorder", e); if (!recorderType()) throw e; }
+  }
+  const mime = type || recorderType();
+  const stream = cv.captureStream(FPS), rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 10e6 }), chunks = [];
   rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   const done = new Promise(ok => { rec.onstop = ok; });
   rec.start();
@@ -309,7 +352,7 @@ async function recordShareVideo(s, onProgress) {
     requestAnimationFrame(tick);
   });
   rec.stop(); await done; stream.getTracks().forEach(t => t.stop());
-  return new Blob(chunks, { type: type.split(";")[0] });
+  return new Blob(chunks, { type: mime.split(";")[0] });
 }
 
 // ---------- Preview dialog ----------
@@ -347,10 +390,10 @@ async function openShare(s) {
   mk.onclick = async () => {
     mk.disabled = true; go.hidden = true; save.hidden = true; msg.hidden = false;
     try {
-      const blob = await recordShareVideo(s, p => { msg.textContent = `Recording video… ${Math.round(p * 100)}%`; });
+      const blob = await recordShareVideo(s, p => { msg.textContent = `Making video… ${Math.round(p * 100)}%`; });
       const url = offer(blob, base + (blob.type === "video/mp4" ? ".mp4" : ".webm"), "video");
       img.hidden = true; vid.hidden = false; vid.src = url; vid.play().catch(() => {});
-      msg.textContent = blob.type === "video/mp4" ? "" : "This browser records WebM, which some apps won't take. Safari or a recent Chrome makes MP4.";
+      msg.textContent = blob.type === "video/mp4" ? "" : "This browser can only make WebM, which some apps won't take. Safari or Chrome makes MP4.";
       msg.hidden = !msg.textContent; mk.hidden = true;
     } catch (e) { msg.textContent = e.message || "Couldn't record the video."; mk.disabled = false; console.error(e); }
   };
