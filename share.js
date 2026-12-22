@@ -33,6 +33,35 @@ const clamp01 = x => Math.max(0, Math.min(1, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const makeCanvas = () => { const c = document.createElement("canvas"); c.width = SHARE.W; c.height = SHARE.H; return c; };
 
+// ---------- Beach map ----------
+// Shoreline from Williamstown round to Elwood and the main piers (Princes, Lagoon, Kerferd Road, St Kilda), from
+// OpenStreetMap (© OpenStreetMap contributors, ODbL), simplified to ~9 m. Units: 1e-5° east / south of 144.885°E, 37.795°S.
+// OSM coastlines keep land on the left, so land is north and east of this line.
+const COAST = { W: 144.885, N: -37.795, line: [[-1163,6554],[-1145,6594],[-1035,6673],[-1033,6706],[-1080,6834],[-851,7047],[-748,7225],[-708,7184],[-667,7208],[-691,7265],[-657,7275],[-637,7306],[-596,7315],[-528,7242],[-572,7185],[-561,7149],[-518,7124],[-432,7115],[-415,7077],[-287,7102],[-216,7089],[-145,7097],[-105,7127],[-139,7231],[-102,7255],[-81,7257],[-77,7246],[-43,7276],[-42,7257],[15,7280],[7,7325],[308,7346],[345,7332],[476,7349],[411,7332],[409,7321],[428,7281],[477,7250],[576,7238],[725,7259],[822,7297],[892,7344],[922,7384],[942,7375],[1079,7506],[1138,7505],[1220,7542],[1350,7568],[1439,7652],[1603,7726],[1791,7771],[1885,7763],[1952,7738],[1993,7700],[2023,7639],[2059,7619],[2146,7598],[2233,7596],[2296,7571],[2329,7529],[2462,7459],[2633,7340],[2811,7249],[2847,7181],[3059,7050],[3008,6999],[2873,6996],[2827,6979],[2856,6941],[2854,6912],[2760,6821],[2768,6805],[2654,6708],[2471,6654],[2456,6682],[2405,6667],[2361,6752],[2318,6738],[2332,6711],[2255,6685],[2201,6722],[2126,6697],[2112,6728],[2006,6707],[1923,6659],[1892,6675],[1846,6614],[1904,6603],[1890,6558],[1873,6516],[1854,6522],[1846,6481],[1818,6480],[1860,6473],[1856,6434],[1767,6432],[1760,6412],[1755,6339],[1805,6250],[1699,5950],[1684,5952],[1703,5942],[1660,5873],[1624,5881],[1453,5709],[1353,5626],[1131,5494],[1027,5380],[1045,5308],[1097,5261],[1164,5247],[1304,5263],[1329,5280],[1385,5375],[1464,5414],[1547,5485],[1865,5632],[1951,5660],[2048,5673],[1883,5502],[1700,5426],[1581,5352],[1539,5311],[1471,5183],[1806,5049],[2187,5424],[2200,5429],[2214,5407],[2219,5335],[2075,5262],[2075,5240],[2100,5234],[1797,4446],[2036,4405],[2097,4411],[2119,4445],[2147,4446],[2143,4598],[2147,4635],[2171,4655],[2127,4669],[2147,4703],[2171,4694],[2246,4820],[2270,4806],[2320,4848],[2352,4945],[2394,4949],[2755,5431],[2770,5434],[2938,5363],[2978,5360],[3205,5242],[3203,5220],[2838,4736],[2955,4624],[3077,4554],[3220,4499],[3322,4478],[3380,4481],[3383,4510],[3516,4483],[3576,4491],[3574,4514],[3780,4487],[3831,4501],[3831,4558],[3873,4542],[4072,4540],[4124,4543],[4171,4569],[4192,4508],[4662,4611],[4651,4665],[4586,4651],[4568,4672],[4599,4695],[4627,4687],[4737,4722],[4721,4747],[4746,4780],[4806,4777],[4832,4744],[4991,4775],[5225,4841],[5207,4858],[5371,4919],[5501,5008],[5832,5130],[6298,5331],[6589,5473],[6768,5532],[7242,5758],[7274,5777],[7266,5786],[7493,5882],[7748,6017],[7742,6025],[7771,6028],[7915,6128],[7962,6144],[8053,6241],[8128,6350],[8186,6478],[8205,6454],[8266,6436],[8364,6445],[8408,6472],[8449,6567],[8562,6663],[8562,6678],[8533,6688],[8604,6786],[8609,6837],[8577,6935],[8399,6970],[8403,6982],[8447,6975],[8504,7004],[8530,6990],[8747,7158],[8899,7304],[9031,7481],[9050,7527],[9062,7598],[9049,7661],[8911,7714],[9106,7814],[9135,8026],[9049,8033],[9050,8044],[9023,8046],[9013,7947],[9000,7949],[8995,7827],[8983,7831],[8969,7812],[8983,7806],[8846,7691],[8831,7700],[8837,7734],[8807,7749],[8845,7743],[8920,7838],[8945,7978],[8951,8152],[9052,8373],[9095,8383],[9097,8399],[9078,8402],[9069,8429],[9091,8636],[9056,8714],[9138,8766],[9145,8778],[9119,8810],[9164,8794],[9289,8879],[9483,9031],[9718,9255],[9753,9295],[9711,9342],[9765,9335],[9837,9397],[10005,9625],[10010,9636],[9983,9646],[10073,9743],[10089,9819],[10065,9817],[10092,9838],[10072,10209],[9944,10390],[9896,10426],[9917,10462],[9883,10525],[9893,10539],[9873,10546],[9838,10612],[9847,10736],[9904,10833],[9929,10996]],
+  piers: [[[6619,5434],[6615,5439],[6609,5446],[6589,5473],[6484,5608],[6476,5604],[6496,5578],[6499,5579],[6577,5477],[6570,5474],[6576,5467],[6582,5458],[6596,5440],[6604,5443],[6609,5436],[6613,5431],[6619,5434]],[[5550,4975],[5450,5059],[5412,5090],[5406,5094],[5399,5097],[5394,5098],[5387,5100],[5379,5100],[5367,5099],[5359,5097],[5352,5094],[5348,5087],[5357,5087],[5353,5092],[5361,5095],[5366,5094],[5370,5097],[5376,5098],[5380,5095],[5385,5098],[5395,5096],[5398,5092],[5403,5093],[5410,5089],[5409,5084],[5418,5082],[5443,5058],[5448,5057],[5550,4975]],[[8158,6998],[8126,7003],[8106,7002],[8081,6997],[8068,6992],[8063,6989],[8062,6986],[8053,6986],[8054,6991],[8059,6996],[8069,7000],[8090,7005],[8110,7007],[8128,7007],[8159,7003],[8545,6948],[8549,6948],[8548,6942],[8505,6948],[8158,6998]],[[4193,4695],[4132,4682],[4142,4653],[4171,4569]],[[4132,4682],[4193,4695],[4247,4541],[4236,4539],[4242,4523],[4253,4526],[4256,4516],[4196,4504],[4192,4508],[4132,4682]]] };
+function drawMap(ctx, col) {
+  const { W, H } = SHARE, mPerPx = 6, kx = 1e-5 * 111320 * Math.cos(37.85 * Math.PI / 180), ky = 1e-5 * 111320;
+  // courts at screen (640, 330): in the gap between the title and the rating
+  const cxU = (LON - COAST.W) * 1e5, cyU = (COAST.N - LAT) * 1e5;
+  const P = ([u, v]) => [640 + (u - cxU) * kx / mPerPx, 330 + (v - cyU) * ky / mPerPx];
+  const line = COAST.line.map(P), BIG = 1e5;
+  ctx.save();
+  // land: the coastline closed round the north-east, north-west and west, off-canvas
+  ctx.beginPath(); line.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](x, y));
+  ctx.lineTo(BIG, line[line.length - 1][1]); ctx.lineTo(BIG, -BIG); ctx.lineTo(-BIG, -BIG); ctx.lineTo(-BIG, line[0][1]); ctx.closePath();
+  ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fill();
+  ctx.beginPath(); line.forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](x, y));
+  ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 2.5; ctx.lineJoin = "round"; ctx.stroke();
+  for (const g of COAST.piers) { ctx.beginPath(); g.map(P).forEach(([x, y], i) => ctx[i ? "lineTo" : "moveTo"](x, y)); ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 2; ctx.stroke(); }
+  // courts: on the sand at the nearest point of the shoreline
+  let best = null, bd = Infinity; for (const [x, y] of line) { const d = (x - 640) ** 2 + (y - 330) ** 2; if (d < bd) { bd = d; best = [x, y]; } }
+  const [bx, by] = best ? [best[0] + (640 - best[0]) * 0.25, best[1] + (330 - best[1]) * 0.25] : [640, 330];
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(bx, by, 6, 0, 2 * Math.PI); ctx.fill();
+  ctx.strokeStyle = hexA(col, 0.8); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, by, 14, 0, 2 * Math.PI); ctx.stroke();
+  ctx.fillStyle = hexA(col, 0.9); ctx.font = "700 17px 'Space Mono', monospace"; spaced(ctx, "COURTS", bx + 24, by + 6, 2);
+  ctx.restore();
+}
+
 // ---------- Seeded noise ----------
 function makeRng(seed) { let s = seed >>> 0 || 1; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
 function makeNoise(rnd, cells) {
@@ -55,7 +84,7 @@ function weatherModel(s) {
   const sun = clamp01(((s.uv ?? 6) / 12) * 0.7 + clamp01(((s.feels ?? 22) - 14) / 18) * 0.5) * (1 - clamp01(s.rainFrac * 1.5));
   return { rnd, energy, turb, gustEx, to, angle, sun, rainFrac: s.rainFrac };
 }
-function drawBackdrop(ctx, m, bg) {
+function drawBackdrop(ctx, m, bg, col) {
   const { W, H } = SHARE;
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   if (m.sun > 0.05) {   // warm glow in the top corner, stronger with UV and heat
@@ -63,6 +92,7 @@ function drawBackdrop(ctx, m, bg) {
     g.addColorStop(0, `rgba(255,205,120,${0.32 * m.sun})`); g.addColorStop(0.35, `rgba(255,190,110,${0.12 * m.sun})`); g.addColorStop(1, "rgba(255,190,110,0)");
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
+  if (col) drawMap(ctx, col);
 }
 function drawShade(ctx) {   // legibility: darker towards the bottom and the left where the text sits
   const { W, H } = SHARE;
@@ -76,7 +106,7 @@ function drawShade(ctx) {   // legibility: darker towards the bottom and the lef
 function drawStreamlines(ctx, m, col) {
   const { W, H } = SHARE, rnd = m.rnd;
   // Evenly spaced streamlines: a line stops when it comes within `test` px of another line.
-  const sep = lerp(34, 13, m.energy), test = sep * 0.5, cell = test, gw = Math.ceil(W / cell) + 3, gh = Math.ceil(H / cell) + 3;
+  const sep = lerp(38, 13, m.energy), test = sep * lerp(0.85, 0.5, m.energy), cell = test, gw = Math.ceil(W / cell) + 3, gh = Math.ceil(H / cell) + 3;
   const grid = Array.from({ length: gw * gh }, () => []);
   const key = (x, y) => (Math.floor(y / cell) + 1) * gw + Math.floor(x / cell) + 1;
   const free = (x, y, id) => {
@@ -242,7 +272,7 @@ function drawForeground(ctx, s, tier, tcol, mark) {
   ctx.fillStyle = SHARE.slate; ctx.font = "400 20px 'Space Mono', monospace";
   spaced(ctx, "BLUMEN.COM.AU", W - P, fy - 34, 2, "right");
   ctx.font = "400 17px 'Space Mono', monospace";
-  spaced(ctx, s.kind === "day" ? "ECMWF SAME-DAY RUN · OPEN-METEO" : "ECMWF ENSEMBLE · OPEN-METEO", W - P, fy - 8, 1.5, "right");
+  spaced(ctx, (s.kind === "day" ? "ECMWF SAME-DAY RUN" : "ECMWF ENSEMBLE") + " · OPEN-METEO · MAP: OPENSTREETMAP", W - P, fy - 8, 1.2, "right");
 }
 
 async function prepareCard(s) {
@@ -257,7 +287,7 @@ async function prepareCard(s) {
 
 async function drawShareCard(s) {
   const c = await prepareCard(s), m = c.model(), cv = makeCanvas(), ctx = cv.getContext("2d");
-  drawBackdrop(ctx, m, c.bg); drawStreamlines(ctx, m, c.tcol); drawShade(ctx); ctx.drawImage(c.fg, 0, 0);
+  drawBackdrop(ctx, m, c.bg, c.tcol); drawStreamlines(ctx, m, c.tcol); drawShade(ctx); ctx.drawImage(c.fg, 0, 0);
   return new Promise(ok => cv.toBlob(b => ok(b), "image/png"));
 }
 
@@ -309,7 +339,7 @@ async function recordShareVideo(s, onProgress) {
   if (!cfg && !type) throw new Error("Video isn't supported in this browser.");
   const c = await prepareCard(s), m = c.model(), { W, H, FPS, VIDEO_SECONDS } = SHARE;
   const cv = makeCanvas(), ctx = cv.getContext("2d");
-  const base = makeCanvas(), bctx = base.getContext("2d"); drawBackdrop(bctx, m, c.bg);
+  const base = makeCanvas(), bctx = base.getContext("2d"); drawBackdrop(bctx, m, c.bg, c.tcol);
   const trail = makeCanvas(), tctx = trail.getContext("2d");
   const rnd = makeRng(4242), n = Math.round(lerp(700, 2200, m.energy)), speed = lerp(1.6, 7, m.energy), life = Math.round(lerp(160, 60, m.energy));
   const spawn = p => { p.x = rnd() * W; p.y = rnd() * H; p.age = Math.floor(rnd() * life); return p; };
