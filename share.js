@@ -1,13 +1,16 @@
-// Share card: a 1080×1350 image of one session's rating, in Blumen's look (deep teal, topographic contours,
-// Poppins / IBM Plex Sans / Space Mono). Phones get the share sheet; elsewhere the PNG downloads.
-// Uses the page's globals at call time: tierOf, compass, fmtDay, hr, uvLabel.
+// Share card: a 1080×1350 image or short video of one session's rating, in Blumen's look
+// (Poppins / IBM Plex Sans / Space Mono, tier-coloured palette).
+// The background is the session's weather drawn abstractly: wind as streamlines in the real direction (calm = few long
+// smooth lines, windy = dense lively flow), gustiness as turbulence and bright gust streaks, sun as a warm glow
+// (UV and heat), rain as slanted streaks. The video animates the same field as drifting wind particles.
+// Phones get the share sheet; elsewhere the file saves. Uses the page's globals at call time:
+// tierOf, compass, fmtDay, hr, uvLabel, circMean, forecast.
 
 const SHARE = {
-  W: 1080, H: 1350,
-  ink: "#0A2E31", deep: "#06201F", teal: "#00B0B9", aqua: "#4ECDD4", mist: "#C0CACE", slate: "#93A1A7", white: "#FFFFFF",
+  W: 1080, H: 1350, VIDEO_SECONDS: 6, FPS: 30,
+  white: "#FFFFFF", mist: "#C0CACE", slate: "#93A1A7",
   tier: { epic: "#4ECDD4", go: "#6BD49A", decent: "#C9D46B", meh: "#E8B04A", skip: "#E5735E" },   // accents, by tier
   bg:   { epic: "#0A2E31", go: "#0C2E22", decent: "#252B0E", meh: "#33240C", skip: "#36150F" },   // backgrounds, by tier
-  // Drop Blumen's white mark here (square PNG with transparency) and it's used in the footer.
   markSrc: "assets/blumen-mark.png",
   fontsCss: "https://fonts.googleapis.com/css2?family=Poppins:wght@600;700&family=IBM+Plex+Sans:wght@400;600&family=Space+Mono:wght@400;700&display=swap",
 };
@@ -25,53 +28,117 @@ let shareMark = null;
 function loadShareMark() {
   return shareMark ??= new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = SHARE.markSrc; });
 }
-
 const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const clamp01 = x => Math.max(0, Math.min(1, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const makeCanvas = () => { const c = document.createElement("canvas"); c.width = SHARE.W; c.height = SHARE.H; return c; };
 
-// ---------- Topographic contours (seeded value noise + marching squares) ----------
-function contourField(seed, cols, rows) {
-  let s = seed >>> 0; const rnd = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
-  const octaves = [[5, 1], [11, 0.45], [23, 0.2], [47, 0.08]].map(([n, amp]) => {
-    const g = Array.from({ length: (n + 2) * (n + 2) }, rnd); return { n, amp, g };
-  });
-  const sm = t => t * t * (3 - 2 * t);
-  const val = (o, x, y) => {
-    const fx = x * o.n, fy = y * o.n, ix = Math.floor(fx), iy = Math.floor(fy), tx = sm(fx - ix), ty = sm(fy - iy), w = o.n + 2;
-    const a = o.g[iy * w + ix], b = o.g[iy * w + ix + 1], c = o.g[(iy + 1) * w + ix], d = o.g[(iy + 1) * w + ix + 1];
-    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+// ---------- Seeded noise ----------
+function makeRng(seed) { let s = seed >>> 0 || 1; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
+function makeNoise(rnd, cells) {
+  const n = cells + 2, g = Array.from({ length: n * n }, rnd), sm = t => t * t * (3 - 2 * t);
+  return (u, v) => {
+    const fx = u * cells, fy = v * cells, ix = Math.max(0, Math.min(cells, Math.floor(fx))), iy = Math.max(0, Math.min(cells, Math.floor(fy)));
+    const tx = sm(fx - ix), ty = sm(fy - iy), a = g[iy * n + ix], b = g[iy * n + ix + 1], c = g[(iy + 1) * n + ix], d = g[(iy + 1) * n + ix + 1];
+    const top = a + (b - a) * tx, bot = c + (d - c) * tx; return top + (bot - top) * ty;
   };
-  const f = new Float32Array((cols + 1) * (rows + 1));
-  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
-    let v = 0; for (const o of octaves) v += o.amp * val(o, i / cols * 0.999, j / rows * 0.999);
-    f[j * (cols + 1) + i] = v;
-  }
-  return f;
 }
-function drawContours(ctx, W, H, seed, col) {
-  const cell = 9, cols = Math.ceil(W / cell), rows = Math.ceil(H / cell), f = contourField(seed, cols, rows), at = (i, j) => f[j * (cols + 1) + i];
-  let lo = Infinity, hi = -Infinity; for (const v of f) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  const levels = 34;
-  for (let L = 1; L < levels; L++) {
-    const z = lo + (hi - lo) * L / levels, major = L % 5 === 0;
-    ctx.beginPath();
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      const a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
-      const k = (a > z) | ((b > z) << 1) | ((c > z) << 2) | ((d > z) << 3);
-      if (k === 0 || k === 15) continue;
-      const x = i * cell, y = j * cell, lerp = (p, q) => (z - p) / (q - p);
-      const T = [x + cell * lerp(a, b), y], R = [x + cell, y + cell * lerp(b, c)], B = [x + cell * lerp(d, c), y + cell], Lf = [x, y + cell * lerp(a, d)];
-      const seg = (p, q) => { ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); };
-      switch (k) {
-        case 1: case 14: seg(Lf, T); break;   case 2: case 13: seg(T, R); break;
-        case 3: case 12: seg(Lf, R); break;   case 4: case 11: seg(R, B); break;
-        case 6: case 9: seg(T, B); break;     case 7: case 8: seg(Lf, B); break;
-        case 5: seg(Lf, T); seg(R, B); break; case 10: seg(T, R); seg(B, Lf); break;
-      }
-    }
-    ctx.strokeStyle = hexA(col, major ? 0.26 : 0.11);
-    ctx.lineWidth = major ? 2 : 1.2;
-    ctx.stroke();
+
+// ---------- Weather model: the session's weather as a flow field ----------
+function weatherModel(s) {
+  const { W, H } = SHARE, rnd = makeRng(s.seed);
+  const wind = s.wind ?? 0, gustEx = Math.max(0, (s.gust ?? wind) - wind);
+  const energy = clamp01(wind / 28), turb = clamp01(0.12 + gustEx / 22 + energy * 0.25);
+  const to = ((s.dir ?? 0) + 180) * Math.PI / 180, base = Math.atan2(-Math.cos(to), Math.sin(to));   // wind blows towards dir + 180°
+  const n1 = makeNoise(rnd, 3), n2 = makeNoise(rnd, 9);
+  const angle = (x, y) => base + turb * 2.2 * ((n1(x / W, y / H) - 0.5) + 0.45 * (n2(x / W, y / H) - 0.5));
+  const sun = clamp01(((s.uv ?? 6) / 12) * 0.7 + clamp01(((s.feels ?? 22) - 14) / 18) * 0.5) * (1 - clamp01(s.rainFrac * 1.5));
+  return { rnd, energy, turb, gustEx, to, angle, sun, rainFrac: s.rainFrac };
+}
+function drawBackdrop(ctx, m, bg) {
+  const { W, H } = SHARE;
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (m.sun > 0.05) {   // warm glow in the top corner, stronger with UV and heat
+    const g = ctx.createRadialGradient(W * 0.92, H * 0.04, 0, W * 0.92, H * 0.04, W * 0.95);
+    g.addColorStop(0, `rgba(255,205,120,${0.32 * m.sun})`); g.addColorStop(0.35, `rgba(255,190,110,${0.12 * m.sun})`); g.addColorStop(1, "rgba(255,190,110,0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
+}
+function drawShade(ctx) {   // legibility: darker towards the bottom and the left where the text sits
+  const { W, H } = SHARE;
+  const g = ctx.createLinearGradient(0, H * 0.5, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.5)");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const gl = ctx.createLinearGradient(0, 0, W * 0.7, 0); gl.addColorStop(0, "rgba(0,0,0,0.18)"); gl.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = gl; ctx.fillRect(0, 0, W, H);
+}
+
+// Still image: evenly spaced streamlines through the field, gust streaks, rain.
+function drawStreamlines(ctx, m, col) {
+  const { W, H } = SHARE, rnd = m.rnd;
+  // Evenly spaced streamlines: a line stops when it comes within `test` px of another line.
+  const sep = lerp(34, 13, m.energy), test = sep * 0.5, cell = test, gw = Math.ceil(W / cell) + 3, gh = Math.ceil(H / cell) + 3;
+  const grid = Array.from({ length: gw * gh }, () => []);
+  const key = (x, y) => (Math.floor(y / cell) + 1) * gw + Math.floor(x / cell) + 1;
+  const free = (x, y, id) => {
+    const cx = Math.floor(x / cell) + 1, cy = Math.floor(y / cell) + 1;
+    for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) {
+      if (i < 0 || j < 0 || i >= gw || j >= gh) continue;
+      for (const q of grid[j * gw + i]) if (q[2] !== id && (q[0] - x) ** 2 + (q[1] - y) ** 2 < test * test) return false;
+    }
+    return true;
+  };
+  const maxSteps = Math.round(lerp(320, 110, m.energy)), step = 4, lines = [], seeds = [];
+  for (let y = sep / 2; y < H; y += sep) for (let x = sep / 2; x < W; x += sep) seeds.push([x + (rnd() - 0.5) * sep, y + (rnd() - 0.5) * sep]);
+  for (let i = seeds.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [seeds[i], seeds[j]] = [seeds[j], seeds[i]]; }
+  for (const [sx, sy] of seeds) {
+    const id = lines.length;
+    if (!free(sx, sy, id)) continue;
+    const trace = sign => {
+      const pts = []; let x = sx, y = sy;
+      for (let k = 0; k < maxSteps; k++) {
+        const a = m.angle(x, y); x += Math.cos(a) * step * sign; y += Math.sin(a) * step * sign;
+        if (x < -20 || y < -20 || x > W + 20 || y > H + 20 || !free(x, y, id)) break;
+        pts.push([x, y]);
+      }
+      return pts;
+    };
+    const pts = [...trace(-1).reverse(), [sx, sy], ...trace(1)];
+    if (pts.length < 8) continue;
+    for (const [x, y] of pts) { const k = key(x, y); if (k >= 0 && k < grid.length) grid[k].push([x, y, id]); }
+    lines.push(pts);
+  }
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const pts of lines) {   // tapered: faint at the ends
+    const chunks = 6, alpha = lerp(0.2, 0.42, rnd()), w = lerp(1.3, 2.3, rnd());
+    for (let c = 0; c < chunks; c++) {
+      const a = Math.floor(pts.length * c / chunks), b = Math.min(pts.length - 1, Math.floor(pts.length * (c + 1) / chunks) + 1);
+      ctx.beginPath(); ctx.moveTo(pts[a][0], pts[a][1]); for (let k = a + 1; k <= b; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+      ctx.strokeStyle = hexA(col, alpha * Math.sin(Math.PI * (c + 0.5) / chunks)); ctx.lineWidth = w; ctx.stroke();
+    }
+  }
+  const gusts = Math.round(lines.length * clamp01(m.gustEx / 18) * 0.35);
+  for (let g = 0; g < gusts && lines.length; g++) {
+    const pts = lines[Math.floor(rnd() * lines.length)], len = Math.min(pts.length - 1, Math.round(lerp(8, 22, rnd())));
+    const a = Math.floor(rnd() * Math.max(1, pts.length - len));
+    ctx.beginPath(); ctx.moveTo(pts[a][0], pts[a][1]); for (let k = a + 1; k <= a + len; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+    ctx.strokeStyle = hexA(col, 0.55); ctx.lineWidth = 2.6; ctx.stroke();
+  }
+  drawRain(ctx, m, 0);
+}
+function rainDrops(m) {
+  if (m.rainFrac < 0.08) return [];
+  const rnd = makeRng(991), n = Math.round(m.rainFrac * 520);
+  return Array.from({ length: n }, () => ({ x: rnd() * SHARE.W, y: rnd() * SHARE.H, L: lerp(18, 38, rnd()), v: lerp(0.8, 1.2, rnd()) }));
+}
+function drawRain(ctx, m, t, drops = rainDrops(m)) {
+  if (!drops.length) return;
+  const vx = Math.sin(m.to) * m.energy * 0.6, vy = 1, mag = Math.hypot(vx, vy), ux = vx / mag, uy = vy / mag;
+  ctx.strokeStyle = "rgba(205,220,225,0.22)"; ctx.lineWidth = 1.6; ctx.beginPath();
+  for (const d of drops) {
+    const fall = t * 900 * d.v, x = ((d.x + ux * fall) % SHARE.W + SHARE.W) % SHARE.W, y = ((d.y + uy * fall) % SHARE.H + SHARE.H) % SHARE.H;
+    ctx.moveTo(x, y); ctx.lineTo(x + ux * d.L, y + uy * d.L);
+  }
+  ctx.stroke();
 }
 
 // ---------- Text helpers ----------
@@ -82,8 +149,7 @@ function spaced(ctx, text, x, y, gap, align = "left") {
   for (const ch of text) { ctx.fillText(ch, cx, y); cx += ctx.measureText(ch).width + gap; }
   ctx.textAlign = prev; return w;
 }
-// Repeats phrase around the whole circle, characters spaced evenly so it closes up neatly.
-function ringText(ctx, phrase, cx, cy, r, start) {
+function ringText(ctx, phrase, cx, cy, r, start) {   // repeated evenly around the circle so it closes up neatly
   const per = ctx.measureText(phrase).width + phrase.length * 3, reps = Math.max(1, Math.floor(2 * Math.PI * r / per));
   const chars = [...phrase.repeat(reps)], step = 2 * Math.PI / chars.length;
   chars.forEach((ch, i) => {
@@ -92,63 +158,48 @@ function ringText(ctx, phrase, cx, cy, r, start) {
     ctx.fillText(ch, -ctx.measureText(ch).width / 2, 0); ctx.restore();
   });
 }
-const FULL_DAY = { Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
+function windArrow(ctx, x, y, fromDeg, col) {   // points where the wind blows to
+  ctx.save(); ctx.translate(x, y); ctx.rotate(((fromDeg + 180) % 360) * Math.PI / 180);
+  ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 3; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(0, 11); ctx.lineTo(0, -7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(-7, -3); ctx.lineTo(7, -3); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
 
-// ---------- The card ----------
-// s: { kind: "forecast" | "day", name, day, start, end, rating, wind, dir, gust, feels, rainPct, rainMm, uv, storm,
-//      confidence, spark: [{ h, r, inWin }] }
-async function drawShareCard(s) {
-  await loadShareFonts();
-  const mark = await loadShareMark();
-  const { W, H } = SHARE, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
-  const ctx = cv.getContext("2d"), tier = tierOf(s.rating), tcol = SHARE.tier[tier.key] || SHARE.aqua, epic = tier.key === "epic";
-  const P = 72;   // margin
-
-  // Background: teal with contours, darker towards the bottom for legibility
-  ctx.fillStyle = SHARE.bg[tier.key] || SHARE.ink; ctx.fillRect(0, 0, W, H);
-  const seed = [...(s.day + s.name)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-  drawContours(ctx, W, H, seed, tcol);
-  const g = ctx.createLinearGradient(0, H * 0.45, 0, H); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,0.5)");
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-
-  // Eyebrow and date
-  ctx.textBaseline = "alphabetic";
+// ---------- Foreground: text, seal, stats, curve, footer (transparent layer) ----------
+function drawForeground(ctx, s, tier, tcol, mark) {
+  const { W, H } = SHARE, P = 72;
+  ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 14;   // lifts the text off busy backgrounds
+  ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
   ctx.font = "400 26px 'Space Mono', monospace"; ctx.fillStyle = tcol;
   spaced(ctx, "// SOUTH MELBOURNE BEACH", P, P + 26, 2.5);
-  const dayLabel = fmtDay(s.day).replace(",", "").toUpperCase();
-  spaced(ctx, dayLabel, W - P, P + 26, 2.5, "right");
+  spaced(ctx, fmtDay(s.day).replace(",", "").toUpperCase(), W - P, P + 26, 2.5, "right");
 
-  // Session
-  const [word, part] = s.name.split(" ");
   ctx.fillStyle = SHARE.white; ctx.font = "700 76px Poppins, sans-serif";
-  ctx.fillText(`${FULL_DAY[word] || word} ${part}`, P - 3, P + 150);
+  ctx.fillText(s.title, P - 3, P + 150);
   ctx.fillStyle = SHARE.mist; ctx.font = "400 36px 'IBM Plex Sans', sans-serif";
-  ctx.fillText(`${hr(s.start)} – ${hr(s.end)}  ·  ${s.kind === "day" ? "as it played out" : "forecast"}`, P, P + 206);
+  ctx.fillText(`${s.when}  ·  ${s.kind === "day" ? "as it played out" : "forecast"}`, P, P + 206);
 
-  // Big rating
   const ry = 690;
   ctx.fillStyle = SHARE.white; ctx.font = "700 320px Poppins, sans-serif";
   const num = s.rating.toFixed(1); ctx.fillText(num, P - 12, ry);
   const nw = ctx.measureText(num).width;
   ctx.fillStyle = SHARE.slate; ctx.font = "600 56px Poppins, sans-serif"; ctx.fillText("/10", P + nw - 2, ry);
 
-  // Seal
   const cx = W - P - 158, cy = ry - 118, R = 152;
   ctx.save();
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fillStyle = "rgba(0,0,0,0.28)"; ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fill();
   ctx.lineWidth = 5; ctx.strokeStyle = tcol; ctx.stroke();
   ctx.beginPath(); ctx.arc(cx, cy, R - 46, 0, 2 * Math.PI); ctx.lineWidth = 2; ctx.stroke();
   ctx.fillStyle = tcol; ctx.font = "700 21px 'Space Mono', monospace";
   ringText(ctx, "BLUMEN CERTIFIED · ", cx, cy, R - 30, -Math.PI / 2);
   ctx.textAlign = "center"; ctx.fillStyle = SHARE.white;
-  if (mark) ctx.drawImage(mark, cx - 30, cy - 78, 60, 60);
-  ctx.font = `700 ${tier.label.length > 5 ? 44 : 56}px Poppins, sans-serif`;
-  ctx.fillText(tier.label.toUpperCase(), cx, cy + (mark ? 40 : 20));
+  ctx.font = `700 ${tier.label.length > 5 ? 46 : 60}px Poppins, sans-serif`;
+  ctx.fillText(tier.label.toUpperCase(), cx, cy + 20);
   ctx.restore();
 
-  // Stats grid (3 × 2)
   const stats = [
-    ["WIND", `${Math.round(s.wind)} km/h ${compass(s.dir)}`],
+    ["WIND", `${Math.round(s.wind)} km/h ${compass(s.dir)}`, "arrow"],
     ["GUSTS", s.gust != null ? `${Math.round(s.gust)} km/h` : "–"],
     ["FEELS LIKE", `${Math.round(s.feels)}°C`],
     s.kind === "day" ? ["RAIN", `${(s.rainMm ?? 0).toFixed(1)} mm`] : ["RAIN", `${Math.round((s.rainPct ?? 0) * 100)}% chance`],
@@ -157,33 +208,32 @@ async function drawShareCard(s) {
   ];
   const gx = P, gy = 790, cw = (W - 2 * P) / 3, rh = 132;
   ctx.textAlign = "left";
-  stats.forEach(([k, v], i) => {
+  stats.forEach(([k, v, extra], i) => {
     const x = gx + (i % 3) * cw, y = gy + Math.floor(i / 3) * rh;
-    ctx.fillStyle = hexA(tcol, 0.4); ctx.fillRect(x, y, 3, 96);
-    ctx.fillStyle = SHARE.slate; ctx.font = "400 22px 'Space Mono', monospace"; spaced(ctx, k, x + 22, y + 28, 2);
+    ctx.fillStyle = hexA(tcol, 0.45); ctx.fillRect(x, y, 3, 96);
+    ctx.fillStyle = SHARE.slate; ctx.font = "400 22px 'Space Mono', monospace";
+    const lw = spaced(ctx, k, x + 22, y + 28, 2);
+    if (extra === "arrow" && s.dir != null) windArrow(ctx, x + 22 + lw + 22, y + 20, s.dir, tcol);
     ctx.fillStyle = SHARE.white; let size = 44; ctx.font = `600 ${size}px Poppins, sans-serif`;
     while (ctx.measureText(v).width > cw - 40 && size > 26) { size -= 2; ctx.font = `600 ${size}px Poppins, sans-serif`; }
     ctx.fillText(v, x + 22, y + 84);
   });
 
-  // Day curve (forecast only)
-  if (s.spark?.length > 2) {
+  if (s.spark?.length > 2) {   // day curve, coloured by rating like the page's chart
     const x0 = P, x1 = W - P, y0 = 1046, y1 = 1134, h0 = s.spark[0].h, h1 = s.spark[s.spark.length - 1].h + 1;
     const X = h => x0 + (h - h0) / (h1 - h0) * (x1 - x0), Y = r => y1 - r / 10 * (y1 - y0);
     const win = s.spark.filter(p => p.inWin);
     if (win.length) { ctx.fillStyle = hexA(tcol, 0.16); ctx.fillRect(X(win[0].h), y0 - 8, X(win[win.length - 1].h + 1) - X(win[0].h), y1 - y0 + 16); }
     ctx.beginPath(); s.spark.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](X(p.h + 0.5), Y(p.r)));
-    // Line colour follows the rating, tier by tier, like the chart on the page
     const lg = ctx.createLinearGradient(0, Y(10), 0, Y(0));
     for (const [r, k] of [[10, "epic"], [8.5, "epic"], [8.5, "go"], [7, "go"], [7, "decent"], [5, "decent"], [5, "meh"], [3, "meh"], [3, "skip"], [0, "skip"]])
       lg.addColorStop((10 - r) / 10, SHARE.tier[k]);
     ctx.strokeStyle = lg; ctx.lineWidth = 5; ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.stroke();
-    ctx.fillStyle = SHARE.slate; ctx.font = "400 20px 'Space Mono', monospace";
-    for (const p of s.spark) if (p.h % 3 === 0) { ctx.textAlign = "center"; ctx.fillText(hr(p.h), X(p.h + 0.5), y1 + 32); }
+    ctx.fillStyle = SHARE.slate; ctx.font = "400 20px 'Space Mono', monospace"; ctx.textAlign = "center";
+    for (const p of s.spark) if (p.h % 3 === 0) ctx.fillText(hr(p.h), X(p.h + 0.5), y1 + 32);
     ctx.textAlign = "left";
   }
 
-  // Footer: Blumen
   const fy = H - P;
   ctx.fillStyle = "rgba(192,202,206,0.25)"; ctx.fillRect(P, fy - 86, W - 2 * P, 2);
   let fx = P;
@@ -193,8 +243,73 @@ async function drawShareCard(s) {
   spaced(ctx, "BLUMEN.COM.AU", W - P, fy - 34, 2, "right");
   ctx.font = "400 17px 'Space Mono', monospace";
   spaced(ctx, s.kind === "day" ? "ECMWF SAME-DAY RUN · OPEN-METEO" : "ECMWF ENSEMBLE · OPEN-METEO", W - P, fy - 8, 1.5, "right");
+}
 
+async function prepareCard(s) {
+  await loadShareFonts();
+  const mark = await loadShareMark();
+  const tier = tierOf(s.rating), tcol = SHARE.tier[tier.key] || SHARE.tier.epic, bg = SHARE.bg[tier.key] || SHARE.bg.epic;
+  const seed = [...(s.day + s.title)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const rainFrac = s.kind === "day" ? clamp01((s.rainMm ?? 0) / 2) : (s.rainPct ?? 0);
+  const fg = makeCanvas(); drawForeground(fg.getContext("2d"), s, tier, tcol, mark);
+  return { tier, tcol, bg, fg, model: () => weatherModel({ ...s, seed, rainFrac }) };
+}
+
+async function drawShareCard(s) {
+  const c = await prepareCard(s), m = c.model(), cv = makeCanvas(), ctx = cv.getContext("2d");
+  drawBackdrop(ctx, m, c.bg); drawStreamlines(ctx, m, c.tcol); drawShade(ctx); ctx.drawImage(c.fg, 0, 0);
   return new Promise(ok => cv.toBlob(b => ok(b), "image/png"));
+}
+
+// ---------- Video: wind particles drifting through the same field ----------
+function videoType() {
+  if (typeof MediaRecorder === "undefined" || !HTMLCanvasElement.prototype.captureStream) return null;
+  for (const t of ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"]) if (MediaRecorder.isTypeSupported(t)) return t;
+  return null;
+}
+async function recordShareVideo(s, onProgress) {
+  const type = videoType(); if (!type) throw new Error("Video recording isn't supported in this browser.");
+  const c = await prepareCard(s), m = c.model(), { W, H, FPS, VIDEO_SECONDS } = SHARE;
+  const cv = makeCanvas(), ctx = cv.getContext("2d");
+  const base = makeCanvas(), bctx = base.getContext("2d"); drawBackdrop(bctx, m, c.bg);
+  const trail = makeCanvas(), tctx = trail.getContext("2d");
+  const rnd = makeRng(4242), n = Math.round(lerp(700, 2200, m.energy)), speed = lerp(1.6, 7, m.energy), life = Math.round(lerp(160, 60, m.energy));
+  const spawn = p => { p.x = rnd() * W; p.y = rnd() * H; p.age = Math.floor(rnd() * life); return p; };
+  const parts = Array.from({ length: n }, () => spawn({}));
+  const drops = rainDrops(m), gusty = clamp01(m.gustEx / 18);
+  const frame = f => {
+    // fade old trails, then move every particle one step along the field
+    tctx.globalCompositeOperation = "destination-out"; tctx.fillStyle = `rgba(0,0,0,${lerp(0.06, 0.14, m.energy)})`; tctx.fillRect(0, 0, W, H);
+    tctx.globalCompositeOperation = "source-over"; tctx.lineCap = "round";
+    tctx.strokeStyle = hexA(c.tcol, 0.55); tctx.lineWidth = 1.6; tctx.beginPath();
+    for (const p of parts) {
+      const a = m.angle(p.x, p.y), sp = speed * (1 + gusty * 0.8 * Math.sin(f * 0.11 + p.x * 0.004));
+      const nx = p.x + Math.cos(a) * sp, ny = p.y + Math.sin(a) * sp;
+      tctx.moveTo(p.x, p.y); tctx.lineTo(nx, ny); p.x = nx; p.y = ny;
+      if (++p.age > life || nx < -10 || ny < -10 || nx > W + 10 || ny > H + 10) spawn(p), p.age = 0;
+    }
+    tctx.stroke();
+    ctx.drawImage(base, 0, 0); ctx.drawImage(trail, 0, 0); drawRain(ctx, m, f / FPS, drops); drawShade(ctx); ctx.drawImage(c.fg, 0, 0);
+  };
+  for (let f = 0; f < 40; f++) frame(f);   // warm up so the first frame already has trails
+
+  const stream = cv.captureStream(FPS), rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8e6 }), chunks = [];
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const done = new Promise(ok => { rec.onstop = ok; });
+  rec.start();
+  const total = FPS * VIDEO_SECONDS, t0 = performance.now();
+  await new Promise(ok => {
+    let f = 40;
+    const tick = () => {
+      const due = Math.floor((performance.now() - t0) / 1000 * FPS) + 40;
+      while (f < due && f < total + 40) frame(f++);
+      onProgress?.((f - 40) / total);
+      if (f - 40 >= total) ok(); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  rec.stop(); await done; stream.getTracks().forEach(t => t.stop());
+  return new Blob(chunks, { type: type.split(";")[0] });
 }
 
 // ---------- Preview dialog ----------
@@ -202,40 +317,72 @@ async function openShare(s) {
   let dlg = document.getElementById("share-dlg");
   if (!dlg) {
     dlg = document.createElement("dialog"); dlg.id = "share-dlg";
-    dlg.innerHTML = `<div class="share-body"><img id="share-img" alt="Share card"><p class="share-msg" id="share-msg">Making the card…</p>
-      <div class="share-actions"><button id="share-go">Share</button><a id="share-save" class="ghost-btn" download>Save image</a><button id="share-close" class="ghost-btn">Close</button></div></div>`;
+    dlg.innerHTML = `<div class="share-body"><img id="share-img" alt="Share card"><video id="share-vid" playsinline muted loop hidden></video>
+      <p class="share-msg" id="share-msg">Making the card…</p>
+      <div class="share-actions"><button id="share-go">Share</button><a id="share-save" class="ghost-btn" download>Save</a>
+        <button id="share-video" class="ghost-btn">Make video</button><button id="share-close" class="ghost-btn">Close</button></div></div>`;
     document.body.append(dlg);
     dlg.querySelector("#share-close").onclick = () => dlg.close();
     dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
   }
-  const img = dlg.querySelector("#share-img"), msg = dlg.querySelector("#share-msg"), go = dlg.querySelector("#share-go"), save = dlg.querySelector("#share-save");
-  img.removeAttribute("src"); msg.textContent = "Making the card…"; msg.hidden = false; go.hidden = true; save.hidden = true;
-  dlg.showModal();
-  let blob;
-  try { blob = await drawShareCard(s); } catch (e) { msg.textContent = "Couldn't make the card."; console.error(e); return; }
-  const name = `beach-volley-${s.day}-${s.name.toLowerCase().replace(/\s+/g, "-")}.png`;
-  const url = URL.createObjectURL(blob);
-  img.src = url; msg.hidden = true; save.href = url; save.download = name; save.hidden = false;
-  const file = new File([blob], name, { type: "image/png" });
-  if (navigator.canShare?.({ files: [file] })) {
-    go.hidden = false;
+  const $ = id => dlg.querySelector(id), img = $("#share-img"), vid = $("#share-vid"), msg = $("#share-msg"), go = $("#share-go"), save = $("#share-save"), mk = $("#share-video");
+  const base = `beach-volley-${s.day}-${s.title.toLowerCase().replace(/\s+/g, "-")}`;
+  const offer = (blob, name, label) => {
+    const url = URL.createObjectURL(blob), file = new File([blob], name, { type: blob.type });
+    save.href = url; save.download = name; save.textContent = `Save ${label}`; save.hidden = false;
+    go.hidden = !navigator.canShare?.({ files: [file] });
+    go.textContent = `Share ${label}`;
     go.onclick = async () => {
       try { await navigator.share({ files: [file], title: "Beach volley", text: location.href.split("#")[0] }); }
-      catch (e) { if (e.name !== "AbortError") { msg.textContent = "Sharing didn't work here. Use Save image instead."; msg.hidden = false; } }
+      catch (e) { if (e.name !== "AbortError") { msg.textContent = `Sharing didn't work here. Use Save ${label} instead.`; msg.hidden = false; } }
     };
-  }
+    return url;
+  };
+  img.hidden = false; img.removeAttribute("src"); vid.hidden = true; vid.removeAttribute("src");
+  msg.textContent = "Making the card…"; msg.hidden = false; go.hidden = true; save.hidden = true;
+  mk.hidden = !videoType(); mk.disabled = false; mk.textContent = "Make video";
+  dlg.showModal();
+  try { const png = await drawShareCard(s); img.src = offer(png, base + ".png", "image"); msg.hidden = true; }
+  catch (e) { msg.textContent = "Couldn't make the card."; console.error(e); return; }
+  mk.onclick = async () => {
+    mk.disabled = true; go.hidden = true; save.hidden = true; msg.hidden = false;
+    try {
+      const blob = await recordShareVideo(s, p => { msg.textContent = `Recording video… ${Math.round(p * 100)}%`; });
+      const url = offer(blob, base + (blob.type === "video/mp4" ? ".mp4" : ".webm"), "video");
+      img.hidden = true; vid.hidden = false; vid.src = url; vid.play().catch(() => {});
+      msg.textContent = blob.type === "video/mp4" ? "" : "This browser records WebM, which some apps won't take. Safari or a recent Chrome makes MP4.";
+      msg.hidden = !msg.textContent; mk.hidden = true;
+    } catch (e) { msg.textContent = e.message || "Couldn't record the video."; mk.disabled = false; console.error(e); }
+  };
 }
 
-// Builders from the page's data
+// ---------- Builders from the page's data ----------
+const FULL_DAY = { Fri: "Friday", Sat: "Saturday", Sun: "Sunday" };
+const weekday = day => new Date(day + "T12:00:00Z").toLocaleDateString("en-AU", { weekday: "long", timeZone: "UTC" });
+const partOfDay = (a, b) => { const m = (a + b) / 2; return m < 11 ? "morning" : m < 15 ? "midday" : m < 18 ? "arvo" : "evening"; };
+function daySpark(day, a, b) {
+  return (typeof forecast !== "undefined" && forecast?.hours || [])
+    .filter(x => x.day === day && x.daylight && !isNaN(x.med)).map(x => ({ h: x.h, r: x.med, inWin: x.h >= a && x.h < b }));
+}
 function shareFromBucket(b, conf) {
-  const spark = (typeof forecast !== "undefined" && forecast?.hours || [])
-    .filter(x => x.day === b.day && x.daylight && !isNaN(x.med))
-    .map(x => ({ h: x.h, r: x.med, inWin: x.h >= b.playStart && x.h < b.playEnd }));
-  return openShare({ kind: "forecast", name: b.name, day: b.day, start: b.playStart, end: b.playEnd, rating: b.med,
-    wind: b.wind, dir: b.dir, gust: b.gust, feels: b.feels, rainPct: b.pRain, uv: b.uv, storm: b.pStorm, confidence: conf.replace(/ confidence.*$/i, ""), spark });
+  const [w, part] = b.name.split(" ");
+  return openShare({ kind: "forecast", title: `${FULL_DAY[w] || w} ${part}`, when: `${hr(b.playStart)} – ${hr(b.playEnd)}`, day: b.day,
+    rating: b.med, wind: b.wind, dir: b.dir, gust: b.gust, feels: b.feels, rainPct: b.pRain, uv: b.uv, storm: b.pStorm,
+    confidence: conf.replace(/ confidence.*$/i, ""), spark: daySpark(b.day, b.playStart, b.playEnd) });
+}
+function shareFromWindow(w) {
+  const hs = forecast.hours.slice(w.i0, w.i0 + (w.end - w.start)).filter(x => !isNaN(x.med));
+  if (!hs.length) return;
+  const avg = f => hs.reduce((a, x) => a + f(x), 0) / hs.length, max = f => Math.max(...hs.map(f));
+  const spread = avg(x => x.p75 - x.p25);
+  return openShare({ kind: "forecast", title: `${weekday(w.day)} ${partOfDay(w.start, w.end)}`, when: `${hr(w.start)} – ${hr(w.end)}`, day: w.day,
+    rating: w.avg, wind: avg(x => x.wind), dir: circMean(hs.map(x => x.dir)), gust: max(x => x.gust ?? 0), feels: avg(x => x.feels ?? x.temp),
+    rainPct: max(x => x.pRain), uv: hs.some(x => x.uv != null) ? max(x => x.uv ?? 0) : null, storm: max(x => x.pStorm ?? 0),
+    confidence: spread < 1.2 ? "High" : spread < 2.5 ? "Medium" : "Low", spark: daySpark(w.day, w.start, w.end) });
 }
 function shareFromPast(b) {
   const r = b.rows.find(x => x.n === 0 && !x.missing); if (!r) return;
-  return openShare({ kind: "day", name: b.name, day: b.day, start: b.start, end: b.end, rating: r.score,
+  const [w, part] = b.name.split(" ");
+  return openShare({ kind: "day", title: `${FULL_DAY[w] || w} ${part}`, when: `${hr(b.start)} – ${hr(b.end)}`, day: b.day, rating: r.score,
     wind: r.wind, dir: r.dir, gust: r.gust, feels: r.temp, rainMm: r.rain, uv: null, storm: 0, confidence: "Same-day run" });
 }

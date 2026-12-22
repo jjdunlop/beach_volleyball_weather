@@ -4,7 +4,7 @@ Rates how worth it beach volleyball at South Melbourne Beach will be, hour by ho
 
 - `index.html`: the forecast page (timeline, best windows, weekend buckets, past weekends). It saves the last forecast in the browser. A return visit shows that copy straight away while a fresh one loads, and the saved copy stays up if Open-Meteo can't be reached.
 - `scoring.js`: settings and scoring shared by the page and the alerts. Tune thresholds here, then bump the `?v=` on its `<script>` tag in `index.html` so browsers don't keep a stale cached copy.
-- `share.js`: the "Share card" image (1080×1350, Blumen styling) for weekend and past-weekend cards. Put Blumen's white mark at `assets/blumen-mark.png` (square PNG, transparent background) and it appears in the card's footer.
+- `share.js`: "Share card" image and video (1080×1350, Blumen styling) for weekend cards, best windows and past weekends. The background draws that session's weather: wind streamlines in the real direction (density and smoothness from wind speed, turbulence and gust streaks from gustiness), a sun glow from UV and heat, and rain streaks. The video animates the wind as drifting particles and records a 6-second MP4 in the browser. Blumen's mark is `assets/blumen-mark.png`.
 - `scripts/alert.js`: checks the weekend buckets and sends notifications through [ntfy](https://ntfy.sh).
 - `.github/workflows/alerts.yml`: runs the alert check twice a day (about 8am and 8pm Melbourne time).
 - `alert-state.json`: written by the workflow so it only notifies on changes. Don't edit by hand.

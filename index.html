@@ -66,6 +66,8 @@ button:focus-visible { outline: 3px solid var(--maybe); outline-offset: 2px }
 /* Best windows */
 .windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px }
 .win { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; text-align: left; color: var(--ink); font: inherit; min-height: 0 }
+.win-wrap { display: grid; gap: 6px; align-content: start }
+.win-wrap .win { width: 100% }
 .win b { font: 700 1.05rem var(--display); text-transform: uppercase; letter-spacing: .04em; display: block }
 .win span.sub { font-size: .82rem; color: var(--muted) }
 .win .r { font: 700 1.5rem/1 var(--display); font-variant-numeric: tabular-nums; text-align: right }
@@ -104,6 +106,7 @@ dt { color: var(--muted) } dd { margin: 0; text-align: right; font-variant-numer
 #share-dlg { border: 0; padding: 0; background: transparent; max-width: min(92vw, 460px); width: 100% }
 #share-dlg::backdrop { background: rgba(6, 20, 22, .72) }
 .share-body { background: var(--card); border-radius: 12px; padding: 14px; display: grid; gap: 12px }
+.share-body video { width: 100%; height: auto; max-height: 68vh; border-radius: 6px; background: #0A2E31; aspect-ratio: 4 / 5 }
 .share-body img { width: 100%; height: auto; max-height: 68vh; object-fit: contain; border-radius: 6px; background: #0A2E31; aspect-ratio: 4 / 5 }
 .share-msg { margin: 0; font-size: .9rem; color: var(--muted) }
 .share-actions { display: flex; flex-wrap: wrap; gap: 8px }
@@ -184,7 +187,7 @@ dt { color: var(--muted) } dd { margin: 0; text-align: right; font-variant-numer
 </div>
 
 <script src="scoring.js?v=2026-11-25a"></script><!-- bump ?v= whenever scoring.js changes, so phones don't use a stale cached copy -->
-<script src="share.js?v=2026-12-22b"></script><!-- same for share.js -->
+<script src="share.js?v=2026-12-22c"></script><!-- same for share.js -->
 <script>
 const BEST_MIN_HOURS = 2, BEST_MIN_RATING = 7;  // what counts as a "best window"
 
@@ -333,10 +336,13 @@ function renderForecast(focusT) {        // focusT: hour to keep selected on the
   const wins = bestWindows(hours, now, 7), wEl = document.getElementById("windows");
   if (!wins.length) wEl.innerHTML = `<p class="empty">No stretch of ${BEST_MIN_HOURS}+ daylight hours rated ${BEST_MIN_RATING}+ this week.</p>`;
   for (const w of wins) {
-    const t = tierOf(w.avg), b = document.createElement("button"); b.className = "win";
+    const t = tierOf(w.avg), wrap = document.createElement("div"); wrap.className = "win-wrap";
+    const b = document.createElement("button"); b.className = "win";
     b.innerHTML = `<div><b>${fmtDay(w.day)}</b><span class="sub">${hr(w.start)}–${hr(w.end)}</span></div><div><span class="pill ${t.key}">${t.label}</span><div class="r">${w.avg.toFixed(1)}</div></div>`;
     b.onclick = () => { const i = chartState.hs.findIndex(x => x.t === hours[w.i0].t); if (i >= 0) { setFocus(i, true); document.querySelector(".chart-box").scrollIntoView({ behavior: "smooth", block: "center" }); } };
-    wEl.append(b);
+    const sh = document.createElement("button"); sh.className = "share-btn"; sh.type = "button"; sh.textContent = "Share card";
+    sh.onclick = () => shareFromWindow(w);
+    wrap.append(b, sh); wEl.append(wrap);
   }
 
   buckets.forEach((w, wi) => {
