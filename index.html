@@ -98,6 +98,16 @@ dt { color: var(--muted) } dd { margin: 0; text-align: right; font-variant-numer
 .bt-row.actual .lbl { color: var(--ink); font-weight: 600 }
 @media (max-width: 520px) { .bt-grid { grid-template-columns: 1fr } }
 
+/* Share card */
+.share-btn { justify-self: start; background: transparent; color: var(--bay); border: 1px solid var(--line); font-size: .85rem; padding: 6px 12px; min-height: 36px }
+.share-btn:hover { border-color: var(--bay) }
+#share-dlg { border: 0; padding: 0; background: transparent; max-width: min(92vw, 460px); width: 100% }
+#share-dlg::backdrop { background: rgba(6, 20, 22, .72) }
+.share-body { background: var(--card); border-radius: 12px; padding: 14px; display: grid; gap: 12px }
+.share-body img { width: 100%; height: auto; max-height: 68vh; object-fit: contain; border-radius: 6px; background: #0A2E31; aspect-ratio: 4 / 5 }
+.share-msg { margin: 0; font-size: .9rem; color: var(--muted) }
+.share-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.ghost-btn { font: 600 .95rem var(--body); background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center }
 .legend { font-size: .85rem; color: var(--muted); display: grid; gap: 6px; min-width: 0 }
 .legend h2 { font: 700 1.1rem/1 var(--display); text-transform: uppercase; letter-spacing: .06em; color: var(--ink); margin: 0 }
 .legend p { margin: 0 }
@@ -168,11 +178,13 @@ dt { color: var(--muted) } dd { margin: 0; text-align: right; font-variant-numer
     </figure>
     </details>
     <p>Storm risk is an estimate from instability and showers, not a lightning forecast. If you hear thunder, get off the beach.</p>
+    <p>Made by <a href="https://blumen.com.au/" style="color:inherit">Blumen</a>.</p>
     <p>ECMWF 51-member ensemble via Open-Meteo. Line = median, band = likely range.</p>
   </footer>
 </div>
 
 <script src="scoring.js?v=2026-11-25a"></script><!-- bump ?v= whenever scoring.js changes, so phones don't use a stale cached copy -->
+<script src="share.js?v=2026-12-22a"></script><!-- same for share.js -->
 <script>
 const BEST_MIN_HOURS = 2, BEST_MIN_RATING = 7;  // what counts as a "best window"
 
@@ -357,7 +369,9 @@ function renderForecast(focusT) {        // focusT: hour to keep selected on the
           ${b.pStorm >= 0.05 ? `<dt class="storm">⚡ Storm risk</dt><dd class="storm">${Math.round(b.pStorm * 100)}%</dd>` : ""}
           ${b.uv != null ? `<dt>UV max</dt><dd>${Math.round(b.uv)} ${uvLabel(b.uv)}</dd>` : ""}
         </dl>
-        <div class="conf">${conf}</div>`;
+        <div class="conf">${conf}</div>
+        <button class="share-btn" type="button">Share card</button>`;
+      c.querySelector(".share-btn").onclick = () => shareFromBucket(b, conf);
       grid.append(c);
     }
     out.append(sec);
@@ -468,6 +482,7 @@ function analysePast(json, fri) {
       if (!hs.length || score == null) return { n, missing: true };
       return { n, score,
         wind: hs.reduce((a, h) => a + h.wind, 0) / hs.length, dir: circMean(hs.map(h => h.dir)),
+        gust: hs.some(h => h.gust != null) ? Math.max(...hs.map(h => h.gust ?? 0)) : null,
         temp: hs.reduce((a, h) => a + (h.feels ?? h.temp), 0) / hs.length, rain: hs.reduce((a, h) => a + h.rain, 0) };
     });
     return { ...b, day, rows };
@@ -490,6 +505,10 @@ function renderPast(blocks, fri) {
     }).join("");
     c.innerHTML = `<div><h3>${b.name}</h3><div class="when">${fmtDay(b.day)} · ${hr(b.start)}–${hr(b.end)}</div></div>` +
       (b.dark ? `<div class="conf">Sunset ${hm(b.sunset)}, so no daylight in this window.</div>` : `<div class="bt">${rows}</div>`);
+    if (b.rows?.some(r => r.n === 0 && !r.missing)) {
+      c.insertAdjacentHTML("beforeend", `<button class="share-btn" type="button">Share how it played</button>`);
+      c.querySelector(".share-btn").onclick = () => shareFromPast(b);
+    }
     grid.append(c);
   }
   out.append(sec);
