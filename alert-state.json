@@ -2,19 +2,19 @@
   "buckets": {
     "2027-01-01 Fri night": {
       "epic": false,
-      "med": 4.2
+      "med": 5
     },
     "2027-01-02 Sat midday": {
       "epic": true,
-      "med": 8.9
+      "med": 9.1
     },
     "2027-01-02 Sat arvo": {
       "epic": false,
-      "med": 4.3
+      "med": 5.1
     },
     "2027-01-03 Sun midday": {
       "epic": false,
-      "med": 7.4
+      "med": 7.7
     },
     "2027-01-03 Sun arvo": {
       "epic": false,
